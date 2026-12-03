@@ -1,94 +1,53 @@
-# AGENTS.md
+# pp-bot
 
-This file provides guidance to Codex (claude.ai/code) when working with code in this repository.
+pp-bot is a Slack bot that keeps `++` and `--` vote leaderboards for Slack users and for "things", which are plain-text targets such as teams. It is TypeScript on Slack Bolt in Socket Mode, so it needs no public HTTP endpoint. Scores live in PostgreSQL. Production runs on Railway with the build and start commands in `railway.json`. `README.md` covers setup and usage, and `CONTRIBUTING.md` covers the pull request rules.
 
-## What This Is
-
-A Slack bot (TypeScript + Slack Bolt SDK) that manages `++`/`--` voting leaderboards for users and "things" (non-user targets like teams or concepts). Data lives in PostgreSQL; tests use pg-mem (in-memory). Deployed on Railway via Socket Mode (no public HTTP endpoint needed).
+`CLAUDE.md` is a symlink to this file. Edit `AGENTS.md` only.
 
 ## Commands
 
 ```bash
-# Install
-npm install
-
-# Build
-npm run build
-
-# Build + run
-npm start
-
-# Run all tests (with coverage)
-npm test
-
-# Run a single test file
-npx jest src/__tests__/vote.test.ts
-
-# Run tests matching a pattern
-npx jest --testPathPattern="storage"
-
-# Format check / fix
-npm run format
-npm run format:fix
-
-# Database migrations (requires DATABASE_URL)
-npm run migrate
-
-# Integration tests (spins up Docker Postgres on port 5433)
-npm run test:integration
+npm ci                                       # install
+npm run build                                # tsc to dist/
+npm test                                     # compile to build/test, run Jest with coverage thresholds
+npm test -- vote.test.js --coverage=false    # one test file, named by its compiled .js name
+npm run test:integration                     # src/__tests__/db.integration.test.ts only
+npm run format                               # prettier --check .
+npm run format:fix                           # prettier --write .
+npm run migrate                              # build, then create or upgrade tables at DATABASE_URL
 ```
 
-Note: `npm run lint` is a no-op — linting is disabled in this project.
+The repo has no lint script. CI (`.github/workflows/ci.yml`) runs the build and `npm run test:coverage` on Node.js 24 and 26, then `npm audit --omit=dev`. CI does not run `npm run format`, so run it before you push.
 
-## Architecture
+## Layout
 
-```
-Slack (Socket Mode) → Slack Bolt App (src/index.ts) → PostgreSQL
-```
+- `src/index.ts`: `createApp()` registers the message handler and the `/leaderboard`, `/score`, and `/help` commands. `start()` runs migrations and schedules maintenance, then starts the app.
+- `src/utils/vote.ts`: `parseVote()` extracts votes from message text. `MAX_VOTE_SCORE_DELTA` caps the score change.
+- `src/utils/dedupe.ts`: the dedupe key is `event:<event_id>`, or `msg:<channel>:<ts>` when Slack sends no event ID.
+- `src/utils/sanitize.ts`: validates user IDs and cleans thing names before storage.
+- `src/storage/database.ts`: all SQL. `src/storage/pool.ts` holds the shared pool. `src/storage/maintenance.ts` deletes old dedupe and vote history rows.
+- `src/db.ts`: builds the pool. A `pgmem://` URL gives an in-memory pg-mem database.
+- `src/security/abuse-controls.ts`: rate limits, cooldowns, and channel allowlists. `src/security/db-ssl.ts`: the database TLS policy.
+- `src/env.ts`: validates the environment at startup. `src/logger.ts` redacts credentials, and `src/bolt-logger.ts` sends Bolt's logs through it.
+- `src/scripts/migrate.ts`: the schema. It creates `leaderboard`, `thing_leaderboard`, `vote_history`, and `message_dedupe`.
+- `src/__tests__/`: Jest tests. `helpers/schema.ts` runs the real migration against pg-mem.
+- `docs/`: configuration, deployment, and security references. `docs/README.md` lists them.
 
-### Key Source Layout
+## Message flow
 
-- **`src/index.ts`** — App entry point. `createApp()` wires up the message handler and slash commands (`/leaderboard`, `/score`, `/help`). `start()` handles DB readiness, migrations, and maintenance scheduling.
-- **`src/utils/vote.ts`** — `parseVote()` regex engine that extracts user/thing votes from message text.
-- **`src/utils/dedupe.ts`** — Deduplication key resolution (prefers Slack `event_id`, falls back to `channel:ts`).
-- **`src/utils/sanitize.ts`** — Input sanitization for non-user vote targets using the `validator` library.
-- **`src/storage/database.ts`** — All SQL operations: score UPSERT, vote recording, leaderboard queries, dedupe tracking.
-- **`src/storage/pool.ts`** — Singleton connection pool (`getPool()`).
-- **`src/storage/maintenance.ts`** — Scheduled cleanup of old dedupe and vote_history rows.
-- **`src/security/abuse-controls.ts`** — Rate limiting, cooldowns, channel allowlists. Configurable via env vars.
-- **`src/security/db-ssl.ts`** — TLS policy enforcement for production DB connections.
-- **`src/env.ts`** — Startup env validation. Fails fast on missing/invalid config.
-- **`src/logger.ts`** — Structured logger with credential redaction.
-- **`src/scripts/migrate.ts`** — Creates tables: `leaderboard`, `thing_leaderboard`, `vote_history`, `message_dedupe`.
+1. The handler ignores messages from bots. `parseVote()` extracts votes from the rest.
+2. `recordMessageIfNewByKey()` stores the dedupe key and drops replayed events.
+3. Abuse controls check the message, then each vote.
+4. User votes go through `recordVoteAndUpdateUserScore()`, which records the vote and updates the score in one statement. Thing votes go through `updateThingScore()`.
+5. If processing fails before any persistent write, the handler removes the dedupe key so that Slack can retry the message.
 
-### Message Processing Flow
+## Rules
 
-1. Message arrives → bot/subtype check → `parseVote()` extracts votes
-2. Dedupe key resolved → `recordMessageIfNewByKey()` prevents replay
-3. Abuse controls evaluated (message-level, then per-vote)
-4. For each unique target: user votes go through `recordVoteAndUpdateUserScore()` (atomic vote+UPSERT), thing votes through `updateThingScore()`
-5. On error before any persistent write, the dedupe key is released so the message can be retried
-
-### Database Schema
-
-Four tables: `leaderboard` (user scores), `thing_leaderboard` (thing scores), `vote_history` (audit trail with unique constraint on voter+target+channel+ts), `message_dedupe` (replay protection).
-
-## Testing
-
-- All tests in `src/__tests__/`, named `*.test.ts`
-- Tests use `pg-mem` — no real database needed for unit tests
-- Schema helper at `src/__tests__/helpers/schema.ts` (`ensureSchema`)
-- Coverage thresholds: 70% statements/lines, 55% branches, 80% functions
-- Jest config in `jest.config.cjs` with custom setup/teardown files
-
-## CI
-
-GitHub Actions (`.github/workflows/ci.yml`) builds and runs tests with coverage on Node.js 24 and 26. The dependency scan runs `npm audit --omit=dev`.
-
-## Conventions
-
-- Conventional Commits: `feat:`, `fix:`, `docs:`, `chore:`
-- 2-space indent, single quotes, Prettier for formatting
-- TypeScript strict mode, target ES2024
-- Async/await everywhere, no raw promises
-- Parameterized SQL queries only (no string interpolation)
+- Jest runs the compiled JavaScript in `build/test/`, not the `.ts` sources. `npx jest src/__tests__/vote.test.ts` matches no tests. Use `npm test -- <name>.test.js`.
+- `jest.setup.cjs` sets `DATABASE_URL=pgmem://test-db` for every run. Tests never reach a real database, and `npm run test:integration` also runs on pg-mem.
+- `start()` runs `src/scripts/migrate.ts` on every boot against the production database. Keep each migration idempotent and keep existing rows.
+- Use parameterized SQL. Do not build SQL from strings.
+- A new slash command must also be created in the Slack app (`docs/DEPLOYMENT.md`, Slack app setup). Code alone does not register it.
+- Document a new environment variable in `.env.example` and `docs/CONFIGURATION.md`.
+- Never commit `.env` or real Slack tokens. The `secret-scan.yml` workflow runs gitleaks on every pull request.
+- Use Conventional Commit messages, such as `fix: handle duplicate events`.

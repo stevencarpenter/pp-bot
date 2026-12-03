@@ -38,7 +38,6 @@ PublishScripts/
 .serena/
 .claude/
 .codex/
-CLAUDE.md
 .idea/
 *.iml
 *.iws
