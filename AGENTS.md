@@ -7,7 +7,7 @@ pp-bot is a Slack bot that keeps `++` and `--` vote leaderboards for Slack users
 ## Commands
 
 ```bash
-npm ci                                       # install
+npm ci                                       # install, needs npm registry access
 npm run build                                # tsc to dist/
 npm test                                     # compile to build/test, run Jest with coverage thresholds
 npm test -- vote.test.js --coverage=false    # one test file, named by its compiled .js name
@@ -16,6 +16,8 @@ npm run format                               # prettier --check .
 npm run format:fix                           # prettier --write .
 npm run migrate                              # build, then create or upgrade tables at DATABASE_URL
 ```
+
+Use the Node.js version in `.node-version` and the npm version in `package.json`. Run `npm ci` first in a new worktree.
 
 A change passes when `npm run build`, `npm test`, and `npm run format` pass. After `npm ci`, the three commands take about 10 seconds and need no network, Docker, or secrets. The repo has no lint script. CI (`.github/workflows/ci.yml`) runs the build and `npm run test:coverage` on Node.js 24 and 26, then `npm audit --omit=dev`. CI does not run `npm run format`, so run it before you push.
 
@@ -39,13 +41,13 @@ A change passes when `npm run build`, `npm test`, and `npm run format` pass. Aft
 2. `recordMessageIfNewByKey()` stores the dedupe key and drops replayed events.
 3. Abuse controls check the message, then each vote. Duplicate targets and self-votes are skipped before the vote check.
 4. User votes go through `recordVoteAndUpdateUserScore()`, which records the vote and updates the score in one statement. Thing votes go through `updateThingScore()`.
-5. If processing fails before any vote is written, the handler tries to remove the dedupe key so that Slack can retry the message.
+5. If processing fails before any vote is written, the handler tries to remove the dedupe key. The bot can then process the event if Slack delivers it again.
 
 ## Rules
 
 - Jest runs the compiled JavaScript in `build/test/`, not the `.ts` sources. `npx jest src/__tests__/vote.test.ts` matches no tests. Use `npm test -- <name>.test.js --coverage=false`, because one file cannot meet the global coverage thresholds.
 - `jest.setup.cjs` sets `DATABASE_URL=pgmem://test-db` for every run. Leave `NODE_ENV` unset or `test`, because `src/db.ts` uses pg-mem only then. `npm run test:integration` also runs on pg-mem.
-- When `DATABASE_URL` is set, `start()` runs `src/scripts/migrate.ts` on every boot against the production database. Keep each migration idempotent and keep existing rows.
+- When `DATABASE_URL` is set, `start()` runs `src/scripts/migrate.ts` on every boot against that database. Keep each migration idempotent and keep existing rows.
 - Use parameterized SQL. Do not build SQL from strings.
 - A new slash command must also be created in the Slack app (`docs/DEPLOYMENT.md`, Slack app setup). Code alone does not register it.
 - Document a new environment variable in `.env.example` and `docs/CONFIGURATION.md`.
