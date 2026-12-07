@@ -1,52 +1,27 @@
-# Dependabot configuration for pp-bot
-# Documentation: https://docs.github.com/en/code-security/dependabot/dependabot-version-updates/configuration-options-for-the-dependabot.yml-file
-
+# Policy: https://github.com/stevencarpenter/.github/blob/main/dependabot/template.yml
+# Railway builds the container with Railpack. Add a Docker entry if the
+# repository starts maintaining a Dockerfile with an updatable base image.
 version: 2
+multi-ecosystem-groups:
+  dependencies:
+    schedule:
+      interval: weekly
+      day: monday
+      time: '05:00'
+      timezone: Etc/UTC
+    open-pull-requests-limit: 1
 updates:
-  # Enable version updates for npm dependencies
-  - package-ecosystem: 'npm'
+  - package-ecosystem: npm
     directory: '/'
-    schedule:
-      interval: 'weekly'
-      day: 'monday'
-    open-pull-requests-limit: 10
-    groups:
-      # Group all development dependencies together (minor and patch only)
-      # Major updates are handled separately for careful review
-      development-dependencies:
-        dependency-type: 'development'
-        update-types:
-          - 'minor'
-          - 'patch'
-      # Group production dependencies together (minor and patch only)
-      # Major updates are handled separately for careful review
-      production-dependencies:
-        dependency-type: 'production'
-        update-types:
-          - 'minor'
-          - 'patch'
-    labels:
-      - 'dependencies'
-      - 'npm'
-
-  # Enable version updates for GitHub Actions
-  - package-ecosystem: 'github-actions'
+    patterns: ['*']
+    multi-ecosystem-group: dependencies
+    ignore:
+      - dependency-name: '*'
+        update-types: ['version-update:semver-major']
+  - package-ecosystem: github-actions
     directory: '/'
-    schedule:
-      interval: 'weekly'
-      day: 'monday'
-    open-pull-requests-limit: 5
-    labels:
-      - 'dependencies'
-      - 'github-actions'
-
-  # Enable version updates for Docker
-  - package-ecosystem: 'docker'
-    directory: '/'
-    schedule:
-      interval: 'weekly'
-      day: 'monday'
-    open-pull-requests-limit: 5
-    labels:
-      - 'dependencies'
-      - 'docker'
+    patterns: ['*']
+    multi-ecosystem-group: dependencies
+    ignore:
+      - dependency-name: '*'
+        update-types: ['version-update:semver-major']
